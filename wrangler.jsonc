@@ -1,5 +1,8 @@
 {
   "name": "2fa-auth",
+  "main": "worker.js",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./public" }
+  "assets": { "directory": "./public", "run_worker_first": ["/api/*"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "2fa-db", "database_id": "f62b6352-009e-451a-b67b-3f7531704bb1" }],
+  "vars": { "GOOGLE_CLIENT_ID": "790012435706-rhdevlmm6mk5tvpn3s1pjr4h0aerk7mm.apps.googleusercontent.com" }
 }
