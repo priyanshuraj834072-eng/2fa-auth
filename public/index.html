@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7Rcg2tSLBNjJKrvspM1M2aOs68ULrYw95CXYy1B5POk=' 'sha256-Nzv5KCTqD9bjX6bSfeopFN/6hJT/brgzXbLq2Np1cGI='; style-src 'sha256-F3q5zKAhRyp7yG3OiojxhbHm9/33QqXWH55ZwWHEZMo='; img-src data:; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7Rcg2tSLBNjJKrvspM1M2aOs68ULrYw95CXYy1B5POk=' 'sha256-YxiTxVF544ioX17WQaHq+K7GS/iVrCLjWQ3UeLwtz+U=' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ErenHQ 2FA</title>
 <link rel="icon" href="data:,">
@@ -38,11 +38,23 @@ button,.btn{background:#2a1524;border-color:#4a2540}
 #code{background:linear-gradient(90deg,#ff2d8a,#ff8a1f,#ffd23f);-webkit-background-clip:text;background-clip:text;color:transparent}
 #copy{background:linear-gradient(90deg,#ff2d8a,#ff8a1f,#ffd23f);border:0;color:#1a0710;font-size:17px;box-shadow:0 8px 28px #ff2d8a55}
 #msg{color:#ffd23f}
+header{display:flex;align-items:center;gap:12px}header h1{margin:0 0 0 2px}header{margin-bottom:20px}
+#menuBtn{flex:none;width:48px;height:48px;padding:0;font-size:24px}
+nav{position:fixed;inset:0;background:#000a;z-index:5}
+nav div{width:min(280px,80vw);height:100%;padding:24px 16px;background:#1b0f18;border-right:1px solid #ff2d8a;display:flex;flex-direction:column;gap:10px}
+nav button{flex:none;text-align:left}nav button.on{border-color:#ff2d8a;color:#ff7ab8}
+input.f{width:100%;padding:13px;margin-bottom:10px;border-radius:14px;border:1px solid #4a2540;background:#10070d;color:#f4f4f5;font:16px system-ui,sans-serif}
+.key{display:flex;align-items:center;gap:10px;padding:14px 16px}
+.key .info{flex:1;min-width:0;overflow-wrap:anywhere}.key .otp{display:block;font:700 30px ui-monospace,monospace;color:#ff8a1f;letter-spacing:2px}
+.key small{color:#b99aad}.key button{flex:none;padding:10px 12px}
+#gbtn{display:flex;justify-content:center;min-height:44px}
 </style>
 </head>
 <body>
 <main>
-<h1>ErenHQ <span>2FA</span></h1>
+<header><button id="menuBtn" aria-label="Menu">&#9776;</button><h1>ErenHQ <span>2FA</span></h1></header>
+<nav id="menu" hidden><div><button id="goLive" class="on">Live Key</button><button id="goSaved">Saved Keys</button></div></nav>
+<div id="live">
 <section class="card">
 <label class="t" for="secret">Secret key</label>
 <textarea id="secret" placeholder="Yahan secret key daalo" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
@@ -56,7 +68,22 @@ button,.btn{background:#2a1524;border-color:#4a2540}
 <button id="copy">Copy code</button>
 <p id="msg" role="status"></p>
 </section>
-<footer>Key kahin save ya server par bheji nahi jaati.</footer>
+<footer>Live Key mein kuch save nahi hota.</footer>
+</div>
+<div id="saved" hidden>
+<section class="card" id="login" hidden><label class="t">Saved Keys</label><p>Apni keys dekhne ke liye Google se sign in karo.</p><div id="gbtn"></div></section>
+<div id="account" hidden>
+<p class="row"><span id="who" style="flex:1;align-self:center;overflow-wrap:anywhere"></span><button id="logout" style="flex:none">Logout</button></p>
+<div id="list"></div>
+<form class="card" id="addForm">
+<label class="t">Nayi key save karo</label>
+<input class="f" id="kname" placeholder="Naam (jaise GitHub)" maxlength="80">
+<input class="f" id="ksecret" placeholder="Secret key ya otpauth:// link" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+<div class="row"><label class="btn">QR photo<input id="kfile" type="file" accept="image/*" hidden></label><button>Save</button></div>
+</form>
+</div>
+<p id="smsg" role="status" style="text-align:center;color:#ffd23f"></p>
+</div>
 </main>
 <script>
 /*! jsQR 1.4.0, Apache-2.0: https://github.com/cozmo/jsQR */
@@ -10307,6 +10334,115 @@ $('scan').onclick = async () => {
     scan();
   } catch { stop(); say('Camera nahi khula. Permission check karo.'); }
 };
+
+const CLIENT_ID = '790012435706-rhdevlmm6mk5tvpn3s1pjr4h0aerk7mm.apps.googleusercontent.com';
+let keys = [], scannedKey = null, gis = null;
+const note = (t) => { $('smsg').textContent = t; };
+
+async function api(path, method = 'GET', body) {
+  const res = await fetch('/api/' + path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Server error ' + res.status), { status: res.status });
+  return data;
+}
+function showLogin() {
+  keys = []; $('list').replaceChildren(); $('account').hidden = true; $('login').hidden = false;
+  gis ??= new Promise((ok, bad) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.onload = ok;
+    s.onerror = () => { gis = null; s.remove(); bad(); };
+    document.head.append(s);
+  }).then(() => {
+    window.google.accounts.id.initialize({
+      client_id: CLIENT_ID,
+      callback: async (r) => {
+        note('Login ho raha hai...');
+        try { await api('login', 'POST', { credential: r.credential }); await loadKeys(); }
+        catch (e) { note(e.message); }
+      },
+    });
+    window.google.accounts.id.renderButton($('gbtn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with' });
+  });
+  gis.catch(() => note('Google load nahi hua. Internet check karo.'));
+}
+async function loadKeys() {
+  try {
+    const data = await api('keys');
+    keys = data.keys;
+    $('who').textContent = data.email;
+    $('login').hidden = true; $('account').hidden = false; note('');
+    $('list').replaceChildren(...keys.map((k) => {
+      const card = document.createElement('div');
+      card.className = 'card key';
+      card.innerHTML = '<div class="info"><b></b><span class="otp"></span><small></small></div><button class="cp">Copy</button><button class="rm" aria-label="Delete">&#10005;</button>';
+      card.querySelector('b').textContent = k.name;
+      card.querySelector('.cp').onclick = async () => {
+        try { await navigator.clipboard.writeText(await totp(k)); note('Code copy ho gaya'); }
+        catch { note('Copy nahi hua'); }
+      };
+      card.querySelector('.rm').onclick = async () => {
+        if (!confirm(k.name + ' delete karein? Pehle us site par 2FA band kar lo.')) return;
+        try { await api('keys/' + k.id, 'DELETE'); await loadKeys(); } catch (e) { note(e.message); }
+      };
+      return card;
+    }));
+    await showCodes();
+  } catch (e) {
+    if (e.status === 401) { note(''); showLogin(); } else note(e.message);
+  }
+}
+async function showCodes() {
+  if ($('saved').hidden) return;
+  const now = Date.now(), cards = [...$('list').children];
+  await Promise.all(keys.map(async (k, i) => {
+    const code = await totp(k, now);
+    if (!cards[i]) return;
+    cards[i].querySelector('.otp').textContent = code.slice(0, 3) + ' ' + code.slice(3);
+    cards[i].querySelector('small').textContent = k.period - (Math.floor(now / 1000) % k.period) + 's';
+  }));
+}
+function go(view) {
+  $('menu').hidden = true;
+  $('live').hidden = view !== 'live'; $('saved').hidden = view !== 'saved';
+  $('goLive').classList.toggle('on', view === 'live'); $('goSaved').classList.toggle('on', view === 'saved');
+  note('');
+  if (view === 'saved') { stop(); loadKeys(); }
+}
+$('menuBtn').onclick = () => { $('menu').hidden = false; };
+$('menu').onclick = (e) => { if (e.target === $('menu')) $('menu').hidden = true; };
+$('goLive').onclick = () => go('live');
+$('goSaved').onclick = () => go('saved');
+$('logout').onclick = async () => {
+  try { await api('logout', 'POST'); window.google?.accounts.id.disableAutoSelect(); showLogin(); note('Logout ho gaya'); }
+  catch (e) { note(e.message); }
+};
+$('addForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const raw = $('ksecret').value.trim();
+    const item = raw.startsWith('otpauth') ? parseUri(raw) : scannedKey?.secret === raw ? scannedKey : clean({ secret: raw });
+    const name = $('kname').value.trim() || [item.issuer, item.name].filter(Boolean).join(' - ');
+    await api('keys', 'POST', { name, secret: item.secret, digits: item.digits, period: item.period, algorithm: item.algorithm });
+    $('addForm').reset(); scannedKey = null;
+    await loadKeys();
+  } catch (err) { if (err.status === 401) showLogin(); note(err.message); }
+};
+$('kfile').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const bmp = await createImageBitmap(file);
+    const data = readQr(bmp, bmp.width, bmp.height);
+    if (!data) return note('Photo mein QR nahi mila');
+    scannedKey = parseUri(data);
+    $('ksecret').value = scannedKey.secret;
+    $('kname').value ||= [scannedKey.issuer, scannedKey.name].filter(Boolean).join(' - ');
+    note('QR padh liya. Save dabao.');
+  } catch (err) { note(err.message); }
+};
+setInterval(showCodes, 1000);
 
 if (window.top !== window) document.body.replaceChildren();
 else { setInterval(tick, 1000); tick(); }
